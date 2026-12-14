@@ -329,14 +329,6 @@ function Main() {
           <Text style={styles.kicker}>HANOI BUS RACE</Text>
           <Text style={styles.title}>{TITLES[tab]}</Text>
         </View>
-        <Pressable
-          onPress={() => setTab("network")}
-          style={[styles.netButton, tab === "network" && styles.netButtonActive]}
-          accessibilityLabel="Nhật ký mạng"
-        >
-          <Icon name="signal" size={16} color={tab === "network" ? "#fff" : colors.ink} />
-          <Text style={[styles.netButtonText, tab === "network" && styles.tabTextActive]}>Mạng</Text>
-        </Pressable>
       </View>
       <AlertsBar />
       <View style={styles.body}>
@@ -352,8 +344,12 @@ function Main() {
             onToggleRoute={toggleFavRoute}
             commutes={commutes}
             onToggleCommute={toggleCommute}
-            onOpenCommute={(item) => chooseStop(item.stop, item.route)}
+            onOpenCommute={(item) =>
+              chooseStop(item.stop, [item.route, ...commutes.filter((x) => sameStop(x.stop, item.stop)).map((x) => x.route)])
+            }
             onRemoveCommute={removeCommute}
+            favorites={favorites}
+            onPickStop={chooseStop}
             userPos={userPos}
             nearNote={nearNote}
             onBackToPrevious={() => nearNote?.previous && chooseStop(nearNote.previous)}
@@ -380,6 +376,7 @@ function Main() {
             onPick={chooseStop}
             recent={recent}
             onClearRecent={clearRecent}
+            userPos={userPos}
           />
         )}
         {tab === "favorites" && (
@@ -391,6 +388,7 @@ function Main() {
             routes={favRoutes}
             onToggleRoute={toggleFavRoute}
             onMap={openMap}
+            onNetwork={() => setTab("network")}
           />
         )}
         {tab === "network" && <NetworkLog />}
@@ -465,13 +463,14 @@ function Arrivals({
   userPos,
   nearNote,
   onBackToPrevious,
+  favorites,
+  onPickStop,
 }) {
   const [data, setData] = useState(null);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
   // Các tuyến đang lọc (chọn được nhiều tuyến); rỗng = tất cả.
   const [picked, setPicked] = useState(() => routeList(initialFilter));
-  const single = picked.length === 1 ? picked[0] : ""; // chuyến quen chỉ lưu được một tuyến
   const togglePicked = (code) =>
     setPicked((list) => (list.includes(code) ? list.filter((item) => item !== code) : [...list, code]));
   const busy = useRef(null); // điểm đang hỏi giờ xe
@@ -527,7 +526,12 @@ function Arrivals({
     };
   }, [stop, load]);
 
-  const routes = useMemo(() => sortRoutes(stop?.routes || []), [stop]);
+  // Tuyến yêu thích đứng đầu hàng chip.
+  const routes = useMemo(() => {
+    const all = sortRoutes(stop?.routes || []);
+    const fav = all.filter((code) => favRoutes.includes(code.toUpperCase()));
+    return [...fav, ...all.filter((code) => !fav.includes(code))];
+  }, [stop, favRoutes]);
   const inPicked = useCallback(
     (bus) => !picked.length || picked.includes(String(bus.Fleet).toUpperCase()),
     [picked]
@@ -535,7 +539,12 @@ function Arrivals({
   const rows = useMemo(() => (data?.dt || []).filter(inPicked), [data, inPicked]);
   const depot = useMemo(() => (data?.depot || []).filter(inPicked), [data, inPicked]);
 
-  const commuteOn = Boolean(single) && commutes.some((item) => sameStop(item.stop, stop) && item.route === single);
+  // Chuyến quen: lưu được nhiều tuyến cùng lúc (vd 32 và 41 đều về nhà) — mỗi tuyến một dòng.
+  const commuteHas = (code) => commutes.some((item) => sameStop(item.stop, stop) && item.route === code);
+  const commuteOn = picked.length > 0 && picked.every(commuteHas);
+  const toggleCommutes = () => {
+    for (const code of picked) if (commuteOn || !commuteHas(code)) onToggleCommute(stop, code);
+  };
 
   const alertBus = (route) => {
     const set = async (minutes) => {
@@ -579,6 +588,7 @@ function Arrivals({
     return (
       <ScrollView contentContainerStyle={styles.scroll}>
         <Commutes list={commutes} onOpen={onOpenCommute} onRemove={onRemoveCommute} />
+        <SavedStops list={favorites} current={stop} onPick={onPickStop} />
         <View style={styles.empty}>
           <Text style={styles.emptyText}>Chưa chọn điểm dừng.</Text>
           <Pressable style={styles.primary} onPress={onSearch}>
@@ -596,6 +606,7 @@ function Arrivals({
       refreshControl={<RefreshControl refreshing={loading && Boolean(data)} onRefresh={load} />}
     >
       <Commutes list={commutes} onOpen={onOpenCommute} onRemove={onRemoveCommute} />
+      <SavedStops list={favorites} current={stop} onPick={onPickStop} />
       {nearNote ? (
         <View style={styles.nearNote}>
           <View style={styles.inline}>
@@ -646,19 +657,19 @@ function Arrivals({
           </View>
         ) : null}
         <View style={styles.cardActions}>
-          {single ? (
+          {picked.length ? (
             <Pressable
-              onPress={() => onToggleCommute(stop, single)}
+              onPress={toggleCommutes}
               style={[styles.small, commuteOn && styles.smallOn]}
               accessibilityLabel={commuteOn ? "Bỏ chuyến quen" : "Lưu chuyến quen"}
             >
               <Icon name="clock" size={15} color={commuteOn ? "#b7791f" : colors.ink} />
-              <Text style={styles.smallText}>{commuteOn ? `Chuyến quen: ${single}` : `Lưu chuyến quen: tuyến ${single}`}</Text>
+              <Text style={styles.smallText}>
+                {commuteOn ? `Chuyến quen: ${picked.join(", ")}` : `Lưu chuyến quen: tuyến ${picked.join(", ")}`}
+              </Text>
             </Pressable>
           ) : (
-            <Text style={styles.hintSmall}>
-              {picked.length ? `Đang lọc ${picked.length} tuyến · chọn đúng một tuyến để lưu "chuyến quen".` : 'Chọn tuyến để lọc (chọn được nhiều tuyến).'}
-            </Text>
+            <Text style={styles.hintSmall}>Chọn tuyến để lọc (chọn được nhiều tuyến).</Text>
           )}
           <Pressable onPress={alertArrive} style={styles.small}>
             <Icon name="bell" size={15} color={colors.ink} />
@@ -692,6 +703,32 @@ function Arrivals({
           ))}
         </View>
       ) : null}
+    </ScrollView>
+  );
+}
+
+// Điểm đã lưu ngay trên màn Xe sắp tới: bấm một cái là đổi điểm, khỏi sang tab Yêu thích.
+function SavedStops({ list, current, onPick }) {
+  if (!list?.length) return null;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.saved}>
+      {list.map((item, i) => {
+        const on = sameStop(item, current);
+        return (
+          <Pressable
+            key={`${item.id || item.name}-${i}`}
+            onPress={() => !on && onPick(item)}
+            style={({ pressed }) => [styles.savedChip, on && styles.chipActive, pressed && styles.pressed]}
+            accessibilityLabel={`Xem xe tới ${item.name}`}
+            accessibilityState={{ selected: on }}
+          >
+            <Icon name="star" size={13} color={on ? colors.yellow : "#b7791f"} filled />
+            <Text style={[styles.savedText, on && styles.chipTextActive]} numberOfLines={1}>
+              {item.name}
+            </Text>
+          </Pressable>
+        );
+      })}
     </ScrollView>
   );
 }
@@ -776,13 +813,18 @@ function FleetCard({ group, onMap, favRoutes, onToggleRoute, onAlert, walkMeters
 }
 
 // ---- Tìm điểm ----
-function Search({ ready, error, onPick, recent, onClearRecent, initialQuery = "" }) {
+function Search({ ready, error, onPick, recent, onClearRecent, userPos, initialQuery = "" }) {
   const [query, setQuery] = useState(initialQuery);
   const [near, setNear] = useState(null);
   const [locating, setLocating] = useState(false);
   const [locError, setLocError] = useState("");
 
   const results = useMemo(() => (ready && query.trim().length >= 2 ? searchStops(query) : []), [ready, query]);
+  // Đã có vị trí: hiện sẵn vài điểm gần nhất, khỏi phải bấm "Gần tôi".
+  const nearAuto = useMemo(
+    () => (ready && userPos ? stopsNear(userPos.lat, userPos.lng, 600, 5) : []),
+    [ready, userPos]
+  );
 
   const findNear = async () => {
     setLocError("");
@@ -822,7 +864,8 @@ function Search({ ready, error, onPick, recent, onClearRecent, initialQuery = ""
   }
 
   const searching = query.trim().length >= 2;
-  const showRecent = !searching && !near && recent.length > 0;
+  const idle = !searching && !near;
+  const showRecent = idle && recent.length > 0;
   const list = searching ? results : near || recent;
   return (
     <View style={{ flex: 1 }}>
@@ -842,22 +885,40 @@ function Search({ ready, error, onPick, recent, onClearRecent, initialQuery = ""
       </View>
       {locError ? <Text style={styles.note}>{locError}</Text> : null}
       {searching && !results.length ? <Text style={styles.note}>Không tìm thấy điểm nào.</Text> : null}
-      {showRecent ? (
-        <View style={styles.recentHead}>
-          <View style={styles.inline}>
-            <Icon name="clock" size={15} color={colors.muted} />
-            <Text style={styles.recentTitle}>Gần đây</Text>
-          </View>
-          <Pressable onPress={onClearRecent} hitSlop={8} accessibilityLabel="Xóa điểm gần đây" style={styles.inline}>
-            <Icon name="trash" size={15} color="#1d4ed8" />
-            <Text style={styles.mapLink}>Xóa</Text>
-          </Pressable>
-        </View>
-      ) : null}
       <FlatList
         data={list}
         keyExtractor={(item, i) => `${item.id || item.name}-${i}`}
         keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <>
+            {idle && nearAuto.length ? (
+              <>
+                <View style={styles.recentHead}>
+                  <View style={styles.inline}>
+                    <Icon name="pin" size={15} color={colors.muted} />
+                    <Text style={styles.recentTitle}>Gần bạn</Text>
+                  </View>
+                </View>
+                {nearAuto.map((item, i) => (
+                  <StopRow key={`near-${item.id || item.name}-${i}`} stop={item} onPress={() => onPick(item)} />
+                ))}
+                <View style={{ height: 14 }} />
+              </>
+            ) : null}
+            {showRecent ? (
+              <View style={styles.recentHead}>
+                <View style={styles.inline}>
+                  <Icon name="clock" size={15} color={colors.muted} />
+                  <Text style={styles.recentTitle}>Gần đây</Text>
+                </View>
+                <Pressable onPress={onClearRecent} hitSlop={8} accessibilityLabel="Xóa điểm gần đây" style={styles.inline}>
+                  <Icon name="trash" size={15} color="#1d4ed8" />
+                  <Text style={styles.mapLink}>Xóa</Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </>
+        }
         renderItem={({ item }) => <StopRow stop={item} onPress={() => onPick(item)} />}
       />
     </View>
@@ -881,7 +942,7 @@ function StopRow({ stop, onPress, right }) {
 }
 
 // ---- Yêu thích ----
-function Favorites({ list, current, onPick, onRemove, routes, onToggleRoute, onMap }) {
+function Favorites({ list, current, onPick, onRemove, routes, onToggleRoute, onMap, onNetwork }) {
   const [code, setCode] = useState("");
   const addRoute = () => {
     const next = routeCode(code);
@@ -951,6 +1012,11 @@ function Favorites({ list, current, onPick, onRemove, routes, onToggleRoute, onM
       ) : (
         <Text style={styles.note}>Chưa lưu điểm nào. Bấm ngôi sao ở màn Xe sắp tới để lưu.</Text>
       )}
+
+      <Pressable onPress={onNetwork} style={[styles.small, styles.netLink]} accessibilityLabel="Nhật ký mạng">
+        <Icon name="signal" size={15} color={colors.ink} />
+        <Text style={styles.smallText}>Nhật ký mạng (khi app lỗi mạng)</Text>
+      </Pressable>
     </ScrollView>
   );
 }
@@ -998,6 +1064,10 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
   chipText: { fontSize: 13, fontWeight: "700", color: colors.ink },
   chipTextActive: { color: "#fff" },
+  saved: { gap: 6 },
+  netLink: { alignSelf: "flex-start", marginHorizontal: 16, marginTop: 24 },
+  savedChip: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: 220, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card },
+  savedText: { fontSize: 13, fontWeight: "700", color: colors.ink, flexShrink: 1 },
   status: { marginTop: 10, fontSize: 12, color: colors.muted },
   note: { padding: 14, color: colors.muted, fontSize: 14 },
   fleet: { backgroundColor: colors.card, borderRadius: 16, borderWidth: 1, borderColor: colors.line, overflow: "hidden" },
