@@ -1361,6 +1361,27 @@ require("./lib/map-socket.js")(server, {
   log: (line) => console.log(line),
 });
 
+// Render gói free cho dịch vụ ngủ sau ~15 phút không có request từ ngoài vào.
+// Tự gọi URL công khai của chính mình (đi qua proxy của Render nên được tính là có truy cập) mỗi ~10 phút.
+// Chỉ chạy khi có RENDER_EXTERNAL_URL (Render tự đặt) hoặc KEEP_ALIVE_URL; đặt KEEP_ALIVE_MINUTES=0 để tắt.
+function startKeepAlive() {
+  const base = process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL;
+  const minutes = Number(process.env.KEEP_ALIVE_MINUTES || 10);
+  if (!base || !(minutes > 0)) return;
+  const target = new URL("/robots.txt", base);
+  const client = target.protocol === "http:" ? http : https;
+  const ping = () => {
+    const req = client.get(target, { headers: { "User-Agent": "bus-stop-keepalive" }, timeout: 30 * 1000 }, (res) => {
+      res.resume();
+      if (res.statusCode >= 400) console.log(`Keep-alive: ${target.href} trả ${res.statusCode}`);
+    });
+    req.on("timeout", () => req.destroy(new Error("hết thời gian chờ")));
+    req.on("error", (error) => console.log(`Keep-alive lỗi: ${error.message}`));
+  };
+  setInterval(ping, minutes * 60 * 1000);
+  console.log(`Keep-alive: gọi ${target.href} mỗi ${minutes} phút`);
+}
+
 if (require.main === module) {
   const host = process.env.HOST || "0.0.0.0";
   server.listen(PORT, host, () => {
@@ -1372,6 +1393,7 @@ if (require.main === module) {
     );
     setTimeout(syncStatic, 15 * 1000);
     setInterval(syncStatic, 10 * 60 * 1000).unref();
+    startKeepAlive();
     console.log(`Bus stop checker: http://127.0.0.1:${PORT}`);
     console.log(proxy ? `Proxy: ${proxy.href}` : "Proxy: direct");
   });
