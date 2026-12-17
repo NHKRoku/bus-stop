@@ -7,6 +7,9 @@ const { db, hasDb } = require("./db.js");
 
 const HOUR = 3600 * 1000;
 const RETRY_MS = 5 * 60 * 1000;
+// Chưa có bản nào và lần lấy trước vừa lỗi: báo lỗi ngay trong bấy nhiêu, không hỏi nguồn lại
+// mỗi lượt (một tuyến timbus lỗi từng làm mọi lượt tìm đường treo 20–40 giây).
+const MISS_RETRY_MS = 60 * 1000;
 const entries = new Map();
 
 async function readRow(kind, key) {
@@ -53,6 +56,7 @@ function refresh(entry, kind, key, load, encode) {
       },
       (error) => {
         entry.failedAt = Date.now();
+        entry.lastError = error;
         throw error;
       }
     )
@@ -88,6 +92,9 @@ async function stored(kind, key, load, opts = {}) {
     await entry.dbRead;
   }
   if (!entry.has) {
+    if (!entry.job && !wait && entry.failedAt && Date.now() - entry.failedAt < MISS_RETRY_MS) {
+      throw entry.lastError || new Error(`Chưa lấy được ${kind}/${key}.`);
+    }
     entry.dbRead = null; // lần sau (nếu lấy nguồn lỗi) đọc lại DB
     return refresh(entry, kind, key, load, encode);
   }
