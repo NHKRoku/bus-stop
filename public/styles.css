@@ -696,6 +696,188 @@ button {
   margin-top: 12px;
 }
 
+/* Bản đồ một phương án: thay chỗ ô nhập và kết quả cho tới khi bấm quay lại. */
+.plan-panel.showing-map > :not(.plan-map-view) {
+  display: none !important;
+}
+
+.plan-map-view {
+  scroll-margin-top: 72px; /* chừa chỗ cho thanh chức năng dính trên đầu */
+}
+
+.plan-map-view[hidden] {
+  display: none;
+}
+
+.plan-map-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 7px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.plan-map-open:hover {
+  background: #dbeafe;
+}
+
+.plan-map-open .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.plan-map-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.plan-map-head > div {
+  display: grid;
+  min-width: 0;
+}
+
+.plan-map-head strong {
+  font-size: 17px;
+}
+
+.plan-map-head small {
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#plan-map-back {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+#plan-map-back .icon {
+  width: 20px;
+  height: 20px;
+}
+
+#plan-map {
+  height: min(520px, 62vh);
+  margin-top: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+}
+
+.plan-map-steps {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-map-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-map-step:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.plan-map-step.active {
+  border-color: var(--ink);
+  background: var(--amber-soft);
+}
+
+.plan-map-step .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.plan-tag,
+.plan-end {
+  background: transparent;
+  border: 0;
+}
+
+.plan-tag > div {
+  position: absolute;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+}
+
+.plan-tag.off > div {
+  transform: translate(-50%, 0);
+}
+
+.plan-tag-text {
+  padding: 2px 7px;
+  border: 1.5px solid;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.plan-tag-dot {
+  width: 10px;
+  height: 10px;
+  margin: 2px 0;
+  border: 2.5px solid;
+  border-radius: 50%;
+  background: #fff;
+  box-sizing: border-box;
+}
+
+.plan-tag > div > .plan-tag-dot:last-child {
+  margin-bottom: -5px;
+}
+
+.plan-tag.off > div > .plan-tag-dot:first-child {
+  margin-top: -5px;
+}
+
+.plan-end .icon {
+  width: 30px;
+  height: 30px;
+  color: #dc2626;
+  fill: #dc2626;
+  stroke: #fff;
+}
+
 /* Các chuyến đã tìm (dưới kết quả, hoặc ngay dưới ô nhập khi chưa tìm). */
 .plan-history {
   margin-top: 16px;

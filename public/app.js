@@ -975,6 +975,21 @@ function setMapStatus(message, isError) {
   mapStatus.classList.toggle("error", Boolean(isError));
 }
 
+// Nền Esri xám nhạt (miễn phí, không cần key): đường phố không màu nên đường tuyến
+// (xanh/cam) và đoạn tắc (đỏ/cam) nổi rõ. Lớp nhãn tên đường/phường chồng lên trên.
+function addBaseTiles(map) {
+  const esri = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas";
+  L.tileLayer(`${esri}/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`, {
+    attribution: "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, OpenStreetMap contributors",
+    maxZoom: 19,
+    maxNativeZoom: 16,
+  }).addTo(map);
+  L.tileLayer(`${esri}/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, {
+    maxZoom: 19,
+    maxNativeZoom: 16,
+  }).addTo(map);
+}
+
 function ensureMap() {
   if (state.map) {
     state.map.invalidateSize();
@@ -983,18 +998,7 @@ function ensureMap() {
   // Vẽ điểm dừng, đường tuyến, đoạn tắc lên một canvas thay vì hàng trăm phần tử SVG:
   // kéo/zoom bản đồ mượt hơn nhiều trên Chrome.
   state.map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([21.0278, 105.8342], 12);
-  // Nền Esri xám nhạt (miễn phí, không cần key): đường phố không màu nên đường tuyến
-  // (xanh/cam) và đoạn tắc (đỏ/cam) nổi rõ. Lớp nhãn tên đường/phường chồng lên trên.
-  const esri = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas";
-  L.tileLayer(`${esri}/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`, {
-    attribution: "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, OpenStreetMap contributors",
-    maxZoom: 19,
-    maxNativeZoom: 16,
-  }).addTo(state.map);
-  L.tileLayer(`${esri}/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, {
-    maxZoom: 19,
-    maxNativeZoom: 16,
-  }).addTo(state.map);
+  addBaseTiles(state.map);
   state.routeLayer = L.layerGroup().addTo(state.map);
   state.trafficLayer = L.layerGroup().addTo(state.map);
   state.stopsLayer = L.layerGroup().addTo(state.map);
@@ -2747,7 +2751,7 @@ planForm.addEventListener("submit", async (event) => {
     const data = await getJson(
       `/api/plan?fromLat=${from.lat}&fromLng=${from.lng}&toLat=${plan.to.lat}&toLng=${plan.to.lng}`
     );
-    renderPlan(data);
+    renderPlan(data, { lat: from.lat, lng: from.lng }, { lat: plan.to.lat, lng: plan.to.lng });
     savePlanTrip(plan.from, plan.to); // điểm đi bỏ trống = vị trí của tôi
   } catch (error) {
     planStatus.textContent = error.message;
@@ -2786,7 +2790,8 @@ function planWaitText(leg, at) {
   return `${reach}${wait.reachIn != null ? "Chưa thấy xe tới quanh lúc đó" : "Chưa thấy xe đang tới"} · tính chờ ~${wait.minutes} phút`;
 }
 
-function renderPlan(data) {
+function renderPlan(data, start, end) {
+  closePlanMap();
   const options = data.options || [];
   const near = data.walkMeters && data.walkMeters < 1200 ? ` Hai điểm chỉ cách ~${formatDistance(data.walkMeters)}, đi bộ khoảng ${data.walkMinutes} phút.` : "";
   const basis = data.live
@@ -2856,10 +2861,219 @@ function renderPlan(data) {
       }
       steps.append(step);
     }
-    card.append(steps);
+    const show = document.createElement("button");
+    show.type = "button";
+    show.className = "plan-map-open";
+    show.append(iconSvg("map"), "Xem lộ trình trên bản đồ");
+    show.addEventListener("click", () => openPlanMap(option, start, end));
+    card.append(steps, show);
     planResults.append(card);
   }
 }
+
+// ---- Bản đồ một phương án tìm đường (giống app: mobile/src/PlanMap.js) ----
+const PLAN_BUS = "#1d4ed8";
+const PLAN_METRO = "#0b6aa2";
+const PLAN_WALK = "#475569";
+const planMapView = document.querySelector("#plan-map-view");
+const planMapSteps = document.querySelector("#plan-map-steps");
+const planMapState = { map: null, layer: null, parts: [], all: null, active: null, scrollY: 0 };
+
+const planValid = (p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng));
+const planLatLng = (p) => [Number(p.lat), Number(p.lng)];
+
+// Các đoạn vẽ được: chặng đi bộ nối từ điểm trước tới trạm lên kế tiếp (hoặc điểm đến).
+function planPieces(option, start, end) {
+  const legs = option.legs || [];
+  const out = [];
+  let at = planValid(start) ? start : null;
+  legs.forEach((leg, index) => {
+    if (leg.type === "walk") {
+      const next = legs.slice(index + 1).find((item) => item.type === "bus");
+      const target = next ? next.from : end;
+      if (at && planValid(target) && leg.meters >= 20) {
+        out.push({ kind: "walk", leg, index, points: [planLatLng(at), planLatLng(target)] });
+      }
+      if (planValid(target)) at = target;
+      return;
+    }
+    const points = Array.isArray(leg.path) && leg.path.length > 1
+      ? leg.path
+      : planValid(leg.from) && planValid(leg.to) ? [planLatLng(leg.from), planLatLng(leg.to)] : null;
+    if (points) out.push({ kind: leg.mode === "metro" ? "metro" : "bus", leg, index, points });
+    if (planValid(leg.to)) at = leg.to;
+  });
+  return out;
+}
+
+// Khung bao nới ra tối thiểu ~800 m để không phóng quá mức 16 (nền ảnh bị vỡ).
+function planBounds(points) {
+  const bounds = L.latLngBounds(points);
+  const center = bounds.getCenter();
+  const half = 0.004;
+  return bounds
+    .extend([center.lat - half, center.lng - half])
+    .extend([center.lat + half, center.lng + half]);
+}
+
+function planTag(text, color, off) {
+  const html = off
+    ? `<span class="plan-tag-dot" style="border-color:${color}"></span><span class="plan-tag-text" style="color:${color};border-color:${color};background:#fff">${escapeHtml(text)}</span>`
+    : `<span class="plan-tag-text" style="background:${color};border-color:${color};color:#fff">${escapeHtml(text)}</span><span class="plan-tag-dot" style="border-color:${color}"></span>`;
+  // Nhãn trạm lên nằm trên điểm, nhãn trạm xuống nằm dưới (khỏi bị ghim điểm đến che).
+  return L.divIcon({
+    className: `plan-tag${off ? " off" : ""}`,
+    html: `<div>${html}</div>`,
+    iconSize: [0, 0],
+  });
+}
+
+function drawPlanMap() {
+  const { layer, parts, active } = planMapState;
+  layer.clearLayers();
+  for (const part of parts) {
+    const dim = active != null && active !== part.index;
+    const color = part.kind === "walk" ? PLAN_WALK : part.kind === "metro" ? PLAN_METRO : PLAN_BUS;
+    L.polyline(part.points, {
+      color,
+      weight: part.kind === "walk" ? 3 : 5,
+      opacity: dim ? 0.3 : 0.9,
+      dashArray: part.kind === "walk" ? "2 7" : null,
+      lineCap: "round",
+      lineJoin: "round",
+    }).addTo(layer);
+    if (part.kind === "walk") continue;
+    // Có đường thật thì `path` là hình đường, các trạm nằm ở `stopPoints`.
+    const stops = part.leg.road ? (Array.isArray(part.leg.stopPoints) ? part.leg.stopPoints : []) : part.points;
+    for (const point of stops.slice(1, -1)) {
+      L.circleMarker(point, { radius: 3.5, color, weight: 1.5, fillColor: "#fff", fillOpacity: 1, opacity: dim ? 0.4 : 1 }).addTo(layer);
+    }
+  }
+  for (const part of parts) {
+    if (part.kind === "walk") continue;
+    const { leg } = part;
+    const color = part.kind === "metro" ? PLAN_METRO : PLAN_BUS;
+    if (planValid(leg.from)) {
+      L.marker(planLatLng(leg.from), { icon: planTag(`Lên ${leg.route}`, color, false), zIndexOffset: 500 })
+        .bindTooltip(escapeHtml(leg.from.name))
+        .addTo(layer);
+    }
+    if (planValid(leg.to)) {
+      L.marker(planLatLng(leg.to), { icon: planTag(`Xuống ${leg.route}`, color, true), zIndexOffset: 400 })
+        .bindTooltip(escapeHtml(leg.to.name))
+        .addTo(layer);
+    }
+  }
+  const { start, end } = planMapState;
+  if (planValid(start)) {
+    L.circleMarker(planLatLng(start), { radius: 8, color: "#fff", weight: 3, fillColor: "#1f7a4d", fillOpacity: 1 })
+      .bindTooltip("Điểm đi")
+      .addTo(layer);
+  }
+  if (planValid(end)) {
+    L.marker(planLatLng(end), {
+      icon: L.divIcon({
+        className: "plan-end",
+        html: '<svg class="icon" aria-hidden="true"><use href="#i-pin" /></svg>',
+        iconSize: [30, 30],
+        iconAnchor: [15, 29],
+      }),
+      zIndexOffset: 300,
+    })
+      .bindTooltip("Điểm đến")
+      .addTo(layer);
+  }
+}
+
+function fitPlanMap() {
+  const { map, parts, active, all } = planMapState;
+  const part = active == null ? null : parts.find((item) => item.index === active);
+  const points = part ? part.points : all;
+  if (!points?.length) return;
+  map.fitBounds(planBounds(points), { padding: [40, 40], maxZoom: 17, animate: active != null });
+}
+
+function renderPlanMapSteps(option) {
+  planMapSteps.replaceChildren();
+  const add = (index, icon, color, text, enabled) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `plan-map-step${planMapState.active === index ? " active" : ""}`;
+    button.disabled = !enabled;
+    const svg = iconSvg(icon);
+    svg.style.color = color;
+    button.append(svg, text);
+    button.addEventListener("click", () => {
+      planMapState.active = index;
+      drawPlanMap();
+      fitPlanMap();
+      renderPlanMapSteps(option);
+    });
+    item.append(button);
+    planMapSteps.append(item);
+  };
+  add(null, "route", "var(--ink)", "Cả lộ trình", true);
+  (option.legs || []).forEach((leg, index) => {
+    if (leg.type === "walk" && leg.meters < 20) return;
+    const drawn = planMapState.parts.some((part) => part.index === index);
+    if (leg.type === "walk") {
+      add(index, "walk", PLAN_WALK, `Đi bộ ${formatDistance(leg.meters)} (~${leg.minutes} phút) tới ${leg.to}`, drawn);
+      return;
+    }
+    const metro = leg.mode === "metro";
+    add(
+      index,
+      metro ? "train" : "bus",
+      metro ? PLAN_METRO : PLAN_BUS,
+      `${metro ? "Tàu" : "Tuyến"} ${leg.route}: ${leg.from.name} → ${leg.to.name} · ${leg.stops} ${metro ? "ga" : "trạm"}`,
+      drawn
+    );
+  });
+}
+
+function openPlanMap(option, start, end) {
+  planMapState.scrollY = window.scrollY;
+  planMapState.parts = planPieces(option, start, end);
+  planMapState.all = planMapState.parts.flatMap((part) => part.points);
+  if (planValid(start)) planMapState.all.push(planLatLng(start));
+  if (planValid(end)) planMapState.all.push(planLatLng(end));
+  planMapState.active = null;
+  planMapState.start = start;
+  planMapState.end = end;
+  const rides = (option.legs || []).filter((leg) => leg.type === "bus");
+  document.querySelector("#plan-map-title").textContent =
+    `~${option.minutes} phút · ${option.transfers ? "đổi tuyến 1 lần" : "đi thẳng"}`;
+  document.querySelector("#plan-map-sub").textContent =
+    `${rides.map((leg) => `${leg.mode === "metro" ? "Tàu" : "Tuyến"} ${leg.route}`).join(" → ")} · đi bộ ${formatDistance(option.walkMeters)}`;
+  planMapView.closest(".plan-panel").classList.add("showing-map");
+  planMapView.hidden = false;
+  if (!planMapState.map) {
+    planMapState.map = L.map("plan-map", { zoomControl: true }).setView([21.0278, 105.8342], 12);
+    addBaseTiles(planMapState.map);
+    planMapState.layer = L.layerGroup().addTo(planMapState.map);
+  }
+  planMapState.map.invalidateSize();
+  drawPlanMap();
+  fitPlanMap();
+  renderPlanMapSteps(option);
+  planMapView.scrollIntoView({ block: "start" });
+}
+
+function closePlanMap() {
+  if (planMapView.hidden) return;
+  planMapView.hidden = true;
+  planMapView.closest(".plan-panel").classList.remove("showing-map");
+  window.scrollTo(0, planMapState.scrollY);
+}
+
+document.querySelector("#plan-map-back").addEventListener("click", closePlanMap);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.view === "plan") closePlanMap();
+});
+window.addEventListener("resize", () => {
+  if (!planMapView.hidden && planMapState.map) planMapState.map.invalidateSize();
+});
 
 // ---- Link vào thẳng một chức năng (cùng dạng với app, xem mobile/src/links.js) ----
 // /stop/36?route=32 · /stop?lat=…&lng=…&name=… · /map?stop=166&route=32 · /plan?from=36&to=21.03,105.78&toName=…
