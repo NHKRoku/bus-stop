@@ -204,7 +204,15 @@ export default function PlanScreen({ ready, userPos, currentStop, onShowArrivals
   };
 
   if (mapOption && result) {
-    return <PlanMap option={mapOption} start={result.start} end={result.end} onClose={closeMap} />;
+    return (
+      <PlanMap
+        option={mapOption}
+        start={result.start}
+        end={result.end}
+        waitOf={(leg) => waitText(leg, result.at)}
+        onClose={closeMap}
+      />
+    );
   }
 
   return (

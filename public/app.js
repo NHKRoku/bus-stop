@@ -2865,7 +2865,7 @@ function renderPlan(data, start, end) {
     show.type = "button";
     show.className = "plan-map-open";
     show.append(iconSvg("map"), "Xem lộ trình trên bản đồ");
-    show.addEventListener("click", () => openPlanMap(option, start, end));
+    show.addEventListener("click", () => openPlanMap(option, start, end, data.at || Date.now()));
     card.append(steps, show);
     planResults.append(card);
   }
@@ -2877,7 +2877,22 @@ const PLAN_METRO = "#0b6aa2";
 const PLAN_WALK = "#475569";
 const planMapView = document.querySelector("#plan-map-view");
 const planMapSteps = document.querySelector("#plan-map-steps");
-const planMapState = { map: null, layer: null, parts: [], all: null, active: null, scrollY: 0 };
+const planMapState = {
+  map: null,
+  layer: null,
+  busLayer: null,
+  parts: [],
+  all: null,
+  active: null,
+  scrollY: 0,
+  option: null,
+  at: 0,
+  buses: new Map(), // chỉ số chặng → xe đang tới trạm lên (gần nhất trước)
+  busTimer: null,
+  busTicket: 0,
+};
+const PLAN_BUS_MS = 15000;
+const PLAN_BUS_MAX = 3;
 
 const planValid = (p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng));
 const planLatLng = (p) => [Number(p.lat), Number(p.lng)];
@@ -2988,14 +3003,141 @@ function drawPlanMap() {
 function fitPlanMap() {
   const { map, parts, active, all } = planMapState;
   const part = active == null ? null : parts.find((item) => item.index === active);
-  const points = part ? part.points : all;
-  if (!points?.length) return;
-  map.fitBounds(planBounds(points), { padding: [40, 40], maxZoom: 17, animate: active != null });
+  const points = part ? [...part.points] : [...(all || [])];
+  if (!points.length) return;
+  // Chặng xe: kéo khung tới cả xe gần nhất đang tới trạm lên; cả lộ trình: xe của chặng xe đầu.
+  const ride = part || parts.find((item) => item.kind === "bus");
+  const next = ride && ride.kind === "bus"
+    ? (planMapState.buses.get(ride.index) || []).find((bus) => bus.lat != null)
+    : null;
+  if (next) points.push([Number(next.lat), Number(next.lng)]);
+  map.fitBounds(planBounds(points), { padding: [60, 70], maxZoom: 17, animate: active != null });
+}
+
+function planRideLegs(option) {
+  return (option.legs || [])
+    .map((leg, index) => ({ leg, index }))
+    .filter(({ leg }) => leg.type === "bus" && leg.mode !== "metro" && planValid(leg.from));
+}
+
+// Xe đang tới trạm lên của từng chặng xe buýt, hỏi lại theo chu kỳ khi bản đồ còn mở.
+async function loadPlanBuses() {
+  clearTimeout(planMapState.busTimer);
+  const ticket = ++planMapState.busTicket;
+  const rides = planRideLegs(planMapState.option);
+  if (!rides.length) return;
+  const results = await Promise.all(
+    rides.map(async ({ leg, index }) => {
+      const params = new URLSearchParams();
+      if (/^\d+$/.test(String(leg.from.id || ""))) params.set("stationId", leg.from.id);
+      params.set("lat", leg.from.lat);
+      params.set("lng", leg.from.lng);
+      const route = String(leg.route).toUpperCase();
+      try {
+        // Thời gian tới trạm lên lấy từ danh sách xe sắp tới của trạm đó; /api/map chỉ để lấy vị
+        // trí theo biển số (giờ ở đó là tới trạm kế của xe, và có cả xe chiều ngược).
+        const arrivalsParams = new URLSearchParams(params);
+        arrivalsParams.set("routes", route);
+        const mapParams = new URLSearchParams(params);
+        mapParams.set("fleet", route);
+        const [arrivals, map] = await Promise.all([
+          getJson(`/api/arrivals?${arrivalsParams.toString()}`),
+          getJson(`/api/map?${mapParams.toString()}`).catch(() => ({ buses: [] })),
+        ]);
+        const where = new Map();
+        for (const bus of map.buses || []) {
+          if (Number.isFinite(Number(bus.lat)) && Number.isFinite(Number(bus.lng))) where.set(plateKey(bus.plate), bus);
+        }
+        const soonest = new Map();
+        for (const row of arrivals.dt || []) {
+          const key = plateKey(row.BienKiemSoat);
+          const seconds = Number(row.TimeRemained);
+          if (!key || String(row.Fleet || "").toUpperCase() !== route || !Number.isFinite(seconds)) continue;
+          if (soonest.has(key) && soonest.get(key).seconds <= seconds) continue;
+          const spot = where.get(key);
+          soonest.set(key, {
+            plate: row.BienKiemSoat,
+            fleet: leg.route,
+            seconds,
+            meters: Number.isFinite(Number(row.PartRemained)) ? Number(row.PartRemained) : null,
+            lat: spot ? Number(spot.lat) : null,
+            lng: spot ? Number(spot.lng) : null,
+            deg: spot ? Number(spot.deg) || 0 : 0,
+            stale: Boolean(spot?.stale || spot?.approx),
+          });
+        }
+        const buses = [...soonest.values()].sort((a, b) => a.seconds - b.seconds);
+        return [index, buses.slice(0, PLAN_BUS_MAX)];
+      } catch {
+        return [index, planMapState.buses.get(index) || null]; // lỗi: giữ xe lần trước
+      }
+    })
+  );
+  if (ticket !== planMapState.busTicket || planMapView.hidden) return;
+  const first = !planMapState.buses.size;
+  planMapState.buses = new Map(results);
+  drawPlanBuses();
+  renderPlanMapSteps(planMapState.option);
+  if (first) fitPlanMap();
+  planMapState.busTimer = setTimeout(function tick() {
+    if (planMapView.hidden) return;
+    if (state.view !== "plan" || document.hidden) {
+      planMapState.busTimer = setTimeout(tick, PLAN_BUS_MS);
+      return;
+    }
+    loadPlanBuses();
+  }, PLAN_BUS_MS);
+}
+
+function planBusText(bus) {
+  const eta = Number.isFinite(Number(bus.seconds)) ? formatEta(bus.seconds, bus.meters) : "";
+  const far = Number.isFinite(Number(bus.meters)) ? formatDistance(bus.meters) : "";
+  return [eta, far].filter(Boolean).join(" · ");
+}
+
+function drawPlanBuses() {
+  const { busLayer, option, active } = planMapState;
+  busLayer.clearLayers();
+  for (const [index, buses] of planMapState.buses) {
+    const leg = option.legs[index];
+    const dim = active != null && active !== index;
+    (buses || []).filter((bus) => bus.lat != null).forEach((bus, order) => {
+      const look = busMarker(bus.fleet || leg.route, Number(bus.deg) || 0, ` dir-go${bus.stale ? " stale" : ""}`);
+      const text = planBusText(bus);
+      const popup = [
+        `<strong>${escapeHtml(formatPlate(bus.plate))}</strong>`,
+        `Tuyến ${escapeHtml(leg.route)} tới trạm lên ${escapeHtml(leg.from.name)}`,
+        escapeHtml(text),
+        bus.stale ? "Vị trí cũ" : "",
+      ]
+        .filter(Boolean)
+        .join("<br>");
+      const marker = L.marker([Number(bus.lat), Number(bus.lng)], {
+        icon: busIcon(look),
+        zIndexOffset: 700 - order,
+        opacity: dim ? 0.45 : 1,
+      }).bindPopup(popup);
+      // Xe gần nhất của chặng: nhãn thời gian luôn hiện.
+      if (order === 0 && !dim && text) {
+        marker.bindTooltip(escapeHtml(`${leg.route} · ${text}`), { permanent: true, direction: "bottom", offset: [0, 12], className: "plan-bus-eta" });
+      }
+      marker.addTo(busLayer);
+    });
+  }
+}
+
+// Dòng "xe đang tới" của một chặng xe buýt trong danh sách dưới bản đồ.
+function planLiveText(index) {
+  if (!planMapState.buses.has(index)) return "Đang tìm xe đang tới trạm lên…";
+  const buses = planMapState.buses.get(index);
+  if (buses == null) return "Không lấy được vị trí xe lúc này.";
+  if (!buses.length) return "Chưa thấy xe đang tới trạm lên.";
+  return `Lúc này xe đang tới trạm lên: ${buses.map((bus) => planBusText(bus) || formatPlate(bus.plate)).join(", ")}`;
 }
 
 function renderPlanMapSteps(option) {
   planMapSteps.replaceChildren();
-  const add = (index, icon, color, text, enabled) => {
+  const add = (index, icon, color, text, enabled, notes = []) => {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
@@ -3003,10 +3145,19 @@ function renderPlanMapSteps(option) {
     button.disabled = !enabled;
     const svg = iconSvg(icon);
     svg.style.color = color;
-    button.append(svg, text);
+    const body = document.createElement("span");
+    body.append(text);
+    for (const note of notes) {
+      const small = document.createElement("small");
+      small.className = note.className || "";
+      small.textContent = note.text;
+      body.append(small);
+    }
+    button.append(svg, body);
     button.addEventListener("click", () => {
       planMapState.active = index;
       drawPlanMap();
+      drawPlanBuses();
       fitPlanMap();
       renderPlanMapSteps(option);
     });
@@ -3022,17 +3173,25 @@ function renderPlanMapSteps(option) {
       return;
     }
     const metro = leg.mode === "metro";
+    const notes = [];
+    // Thời gian chờ lúc tìm đường, rồi xe đang tới (cập nhật theo chu kỳ).
+    if (leg.wait) notes.push({ text: planWaitText(leg, planMapState.at), className: leg.wait.live ? "live" : "" });
+    if (!metro && planValid(leg.from)) notes.push({ text: planLiveText(index), className: "buses-now" });
     add(
       index,
       metro ? "train" : "bus",
       metro ? PLAN_METRO : PLAN_BUS,
       `${metro ? "Tàu" : "Tuyến"} ${leg.route}: ${leg.from.name} → ${leg.to.name} · ${leg.stops} ${metro ? "ga" : "trạm"}`,
-      drawn
+      drawn,
+      notes
     );
   });
 }
 
-function openPlanMap(option, start, end) {
+function openPlanMap(option, start, end, at) {
+  planMapState.option = option;
+  planMapState.at = at || Date.now();
+  planMapState.buses = new Map();
   planMapState.scrollY = window.scrollY;
   planMapState.parts = planPieces(option, start, end);
   planMapState.all = planMapState.parts.flatMap((part) => part.points);
@@ -3052,15 +3211,20 @@ function openPlanMap(option, start, end) {
     planMapState.map = L.map("plan-map", { zoomControl: true }).setView([21.0278, 105.8342], 12);
     addBaseTiles(planMapState.map);
     planMapState.layer = L.layerGroup().addTo(planMapState.map);
+    planMapState.busLayer = L.layerGroup().addTo(planMapState.map);
   }
   planMapState.map.invalidateSize();
+  planMapState.busLayer.clearLayers();
   drawPlanMap();
   fitPlanMap();
   renderPlanMapSteps(option);
   planMapView.scrollIntoView({ block: "start" });
+  loadPlanBuses();
 }
 
 function closePlanMap() {
+  clearTimeout(planMapState.busTimer);
+  planMapState.busTicket += 1; // bỏ kết quả xe đang hỏi dở
   if (planMapView.hidden) return;
   planMapView.hidden = true;
   planMapView.closest(".plan-panel").classList.remove("showing-map");
