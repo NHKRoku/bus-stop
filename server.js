@@ -979,10 +979,12 @@ function searchCatalog(query, limit = 30) {
 
 async function searchStops(query) {
   // timbus không trả lời kịp (null) thì vẫn tìm tiếp trong danh mục, không báo lỗi 502.
-  let data = (await cachedStopSearch(query)) || { success: true, dt: { Total: 0, Data: [] } };
+  const first = await cachedStopSearch(query);
+  let data = first || { success: true, dt: { Total: 0, Data: [] } };
   let rows = stopRows(data);
   const folded = fold(query);
-  if (!rows.length) {
+  // timbus vừa quá giờ/lỗi thì không hỏi lại bằng từ khóa nới lỏng (lại chờ thêm 3 giây).
+  if (!rows.length && first) {
     const words = folded
       .split(/[^a-z0-9]+/)
       .filter((word) => word.length >= 3 && !SEARCH_NOISE.has(word));
