@@ -995,7 +995,7 @@ button {
   font-size: 18px;
 }
 
-.plan-option header span:last-child {
+.plan-option header > span:last-child {
   color: var(--muted);
   font-size: 13px;
 }
