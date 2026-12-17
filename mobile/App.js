@@ -189,7 +189,8 @@ function Main() {
     setNearNote({ meters, previous: previous || null });
   }, [ready, userPos]);
 
-  const chooseStop = useCallback((next, route = "") => {
+  const chooseStop = useCallback((target, route = "") => {
+    const { pick, meters, ...next } = target; // tuyến lưu kèm điểm yêu thích chỉ dùng để lọc sẵn
     setStop(next);
     setStopRoute(routeList(route).join(","));
     setNearNote(null);
@@ -309,17 +310,21 @@ function Main() {
     AsyncStorage.removeItem(RECENT_KEY).catch(() => {});
   }, []);
 
-  const toggleFavorite = useCallback((target) => {
+  // Lưu điểm kèm các tuyến đang chọn (pick): mở lại điểm là lọc sẵn đúng các tuyến đó.
+  const toggleFavorite = useCallback((target, pick = []) => {
     setFavorites((list) => {
+      const { meters, ...clean } = target;
       const next = list.some((item) => sameStop(item, target))
         ? list.filter((item) => !sameStop(item, target))
-        : [...list, target];
+        : [...list, { ...clean, pick: routeList(pick) }];
       AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(next)).catch(() => {});
       return next;
     });
   }, []);
 
   const isFavorite = stop ? favorites.some((item) => sameStop(item, stop)) : false;
+  const isFavStop = useCallback((target) => favorites.some((item) => sameStop(item, target)), [favorites]);
+  const openFavorite = useCallback((item) => chooseStop(item, item.pick || []), [chooseStop]);
 
   return (
     <SafeAreaView style={styles.screen} edges={["top", "left", "right", "bottom"]}>
@@ -337,7 +342,7 @@ function Main() {
             stop={stop}
             initialFilter={stopRoute}
             isFavorite={isFavorite}
-            onFavorite={() => stop && toggleFavorite(stop)}
+            onFavorite={(pick) => stop && toggleFavorite(stop, pick)}
             onSearch={() => setTab("search")}
             onMap={openMap}
             favRoutes={favRoutes}
@@ -349,7 +354,7 @@ function Main() {
             }
             onRemoveCommute={removeCommute}
             favorites={favorites}
-            onPickStop={chooseStop}
+            onPickStop={openFavorite}
             userPos={userPos}
             nearNote={nearNote}
             onBackToPrevious={() => nearNote?.previous && chooseStop(nearNote.previous)}
@@ -365,7 +370,14 @@ function Main() {
           />
         </View>
         {tab === "map" && (
-          <MapScreen stop={stop} focus={mapFocus} onFocusDone={() => setMapFocus(null)} onPickStop={chooseStop} />
+          <MapScreen
+            stop={stop}
+            focus={mapFocus}
+            onFocusDone={() => setMapFocus(null)}
+            onPickStop={chooseStop}
+            isFavorite={isFavStop}
+            onToggleFavorite={toggleFavorite}
+          />
         )}
         {tab === "search" && (
           <Search
@@ -383,7 +395,7 @@ function Main() {
           <Favorites
             list={favorites}
             current={stop}
-            onPick={chooseStop}
+            onPick={openFavorite}
             onRemove={toggleFavorite}
             routes={favRoutes}
             onToggleRoute={toggleFavRoute}
@@ -639,7 +651,11 @@ function Arrivals({
           >
             <Icon name="share" size={20} color={colors.ink} />
           </Pressable>
-          <Pressable onPress={onFavorite} style={[styles.iconButton, isFavorite && styles.iconButtonOn]} accessibilityLabel={isFavorite ? "Bỏ lưu điểm" : "Lưu điểm"}>
+          <Pressable
+            onPress={() => onFavorite(picked)}
+            style={[styles.iconButton, isFavorite && styles.iconButtonOn]}
+            accessibilityLabel={isFavorite ? "Bỏ lưu điểm" : picked.length ? `Lưu điểm kèm tuyến ${picked.join(", ")}` : "Lưu điểm"}
+          >
             <Icon name="star" size={22} color={isFavorite ? "#b7791f" : colors.ink} filled={isFavorite} />
           </Pressable>
         </View>
@@ -724,6 +740,7 @@ function SavedStops({ list, current, onPick }) {
           >
             <Icon name="star" size={13} color={on ? colors.yellow : "#b7791f"} filled />
             <Text style={[styles.savedText, on && styles.chipTextActive]} numberOfLines={1}>
+              {item.pick?.length ? `${item.pick.join(", ")} · ` : ""}
               {item.name}
             </Text>
           </Pressable>
@@ -930,6 +947,7 @@ function StopRow({ stop, onPress, right }) {
     <Pressable onPress={onPress} style={({ pressed }) => [styles.stopRow, pressed && { opacity: 0.6 }]}>
       <View style={{ flex: 1 }}>
         <Text style={styles.stopRowName}>{stop.name}</Text>
+        {stop.pick?.length ? <Text style={styles.pickLine}>Tuyến đã lưu: {stop.pick.join(", ")}</Text> : null}
         <Text style={styles.muted} numberOfLines={1}>
           {[stop.meters != null ? `${stop.meters} m` : "", stop.address, sortRoutes(stop.routes || []).join(", ")]
             .filter(Boolean)
@@ -1065,6 +1083,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 13, fontWeight: "700", color: colors.ink },
   chipTextActive: { color: "#fff" },
   saved: { gap: 6 },
+  pickLine: { fontSize: 13, fontWeight: "700", color: "#b7791f", marginTop: 1 },
   netLink: { alignSelf: "flex-start", marginHorizontal: 16, marginTop: 24 },
   savedChip: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: 220, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card },
   savedText: { fontSize: 13, fontWeight: "700", color: colors.ink, flexShrink: 1 },

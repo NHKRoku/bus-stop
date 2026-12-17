@@ -24,7 +24,7 @@ const CACHE_MS = 5 * 60 * 1000;
 
 // Nền Esri xám nhạt (miễn phí, không cần key): đường tuyến và đoạn tắc nổi rõ.
 const ESRI = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas";
-const MAP_STYLE = {
+export const MAP_STYLE = {
   version: 8,
   sources: {
     base: {
@@ -182,7 +182,7 @@ function mergeParts(ok) {
   };
 }
 
-export default function MapScreen({ stop, focus, onFocusDone, onPickStop }) {
+export default function MapScreen({ stop, focus, onFocusDone, onPickStop, isFavorite, onToggleFavorite }) {
   const camera = useRef(null);
   // Các tuyến đang chọn (mã viết hoa); rỗng = tất cả.
   const [picked, setPicked] = useState(() => fleetList(focus?.fleet));
@@ -584,6 +584,12 @@ export default function MapScreen({ stop, focus, onFocusDone, onPickStop }) {
             .join(" · ");
 
   const selectedBus = selected?.kind === "bus" ? buses.find((bus) => bus.id === selected.id) : null;
+  const stopSaved = Boolean(isFavorite?.(stop));
+  // Tuyến đang chọn trên bản đồ mà điểm đó có (điểm không rõ tuyến thì giữ nguyên).
+  const pickFor = (target) => {
+    const served = new Set((target?.routes || []).map((code) => String(code).toUpperCase()));
+    return served.size ? picked.filter((code) => served.has(code.toUpperCase())) : picked;
+  };
 
   return (
     <View style={styles.wrap}>
@@ -604,6 +610,16 @@ export default function MapScreen({ stop, focus, onFocusDone, onPickStop }) {
           >
             <Icon name="share" size={18} color={colors.ink} />
           </Pressable>
+          {onToggleFavorite ? (
+            <Pressable
+              onPress={() => onToggleFavorite(stop, picked)}
+              style={[styles.shareButton, stopSaved && styles.saveOn]}
+              hitSlop={6}
+              accessibilityLabel={stopSaved ? "Bỏ lưu điểm" : picked.length ? `Lưu điểm kèm tuyến ${picked.join(", ")}` : "Lưu điểm"}
+            >
+              <Icon name="star" size={18} color={stopSaved ? "#b7791f" : colors.ink} filled={stopSaved} />
+            </Pressable>
+          ) : null}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chips}>
           <FleetChip label="Tất cả" active={!picked.length} onPress={() => pickFleet("")} />
@@ -701,6 +717,9 @@ export default function MapScreen({ stop, focus, onFocusDone, onPickStop }) {
         {selected?.kind === "stop" ? (
           <StopCard
             stop={selected.stop}
+            saved={Boolean(isFavorite?.(selected.stop))}
+            pick={pickFor(selected.stop)}
+            onSave={onToggleFavorite ? () => onToggleFavorite(selected.stop, pickFor(selected.stop)) : null}
             onClose={() => setSelected(null)}
             onPick={() => {
               setSelected(null);
@@ -818,7 +837,7 @@ function BusCard({ bus, onClose }) {
   );
 }
 
-function StopCard({ stop, onPick, onClose }) {
+function StopCard({ stop, saved, pick, onSave, onPick, onClose }) {
   return (
     <View style={styles.card}>
       <View style={{ flex: 1, gap: 4 }}>
@@ -826,10 +845,24 @@ function StopCard({ stop, onPick, onClose }) {
         <Text style={styles.cardText} numberOfLines={2}>
           Tuyến {sortRoutes(stop.routes || []).join(", ") || "—"}
         </Text>
-        <Pressable onPress={onPick} style={[styles.cardButton, { flexDirection: "row", alignItems: "center", gap: 6 }]}>
-          <Icon name="clock" size={15} color="#fff" />
-          <Text style={styles.cardButtonText}>Xem xe tại điểm này</Text>
-        </Pressable>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          <Pressable onPress={onPick} style={[styles.cardButton, { flexDirection: "row", alignItems: "center", gap: 6 }]}>
+            <Icon name="clock" size={15} color="#fff" />
+            <Text style={styles.cardButtonText}>Xem xe tại điểm này</Text>
+          </Pressable>
+          {onSave ? (
+            <Pressable
+              onPress={onSave}
+              style={[styles.cardButtonAlt, saved && styles.saveOn]}
+              accessibilityLabel={saved ? "Bỏ lưu điểm" : "Lưu điểm"}
+            >
+              <Icon name="star" size={15} color={saved ? "#b7791f" : colors.ink} filled={saved} />
+              <Text style={styles.cardButtonAltText} numberOfLines={1}>
+                {saved ? "Đã lưu" : pick?.length ? `Lưu · tuyến ${pick.join(", ")}` : "Lưu điểm"}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
       <Pressable onPress={onClose} style={styles.close} accessibilityLabel="Đóng">
         <Icon name="close" size={18} color={colors.muted} />
@@ -916,6 +949,21 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   cardButtonText: { color: "#fff", fontWeight: "700" },
+  cardButtonAlt: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 1,
+    marginTop: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.card,
+  },
+  cardButtonAltText: { color: colors.ink, fontWeight: "700", flexShrink: 1 },
+  saveOn: { backgroundColor: colors.yellowSoft, borderColor: colors.yellow },
   close: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
   closeText: { fontSize: 16, color: colors.muted },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },

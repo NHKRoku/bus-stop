@@ -1,5 +1,5 @@
 // Tìm đường A → B bằng xe buýt (server tính: đi thẳng hoặc đổi tuyến một lần).
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { searchStops } from "./data";
 import { formatMeters, formatPlate } from "./format";
@@ -8,6 +8,7 @@ import { addAlert, ARRIVE_METERS } from "./alerts";
 import { colors } from "./theme";
 import Icon from "./Icon";
 import { clearPlanHistory, loadPlanHistory, recentPlaces, savePlanTrip } from "./planHistory";
+import PlanMap from "./PlanMap";
 
 const HERE = { here: true, name: "Vị trí của tôi" };
 
@@ -133,6 +134,8 @@ export default function PlanScreen({ ready, userPos, currentStop, onShowArrivals
   const [error, setError] = useState("");
   const pending = useRef(null); // link /plan đang chờ vị trí của tôi
   const [history, setHistory] = useState([]);
+  const [mapOption, setMapOption] = useState(null); // phương án đang xem trên bản đồ
+  const closeMap = useCallback(() => setMapOption(null), []);
 
   useEffect(() => {
     loadPlanHistory().then(setHistory);
@@ -172,12 +175,14 @@ export default function PlanScreen({ ready, userPos, currentStop, onShowArrivals
     }
     setLoading(true);
     setResult(null);
+    setMapOption(null);
     try {
       const data = await serverJson(
         `/api/plan?fromLat=${a.lat}&fromLng=${a.lng}&toLat=${b.lat}&toLng=${b.lng}`,
         30000
       );
-      setResult(data);
+      // Giữ tọa độ điểm đi/đến để vẽ lộ trình trên bản đồ.
+      setResult({ ...data, start: { lat: a.lat, lng: a.lng }, end: { lat: b.lat, lng: b.lng } });
       savePlanTrip(fromPlace, toPlace).then(setHistory); // điểm đi "vị trí của tôi" lưu là null
     } catch (e) {
       setError(e.message || "Không tìm được đường.");
@@ -197,6 +202,10 @@ export default function PlanScreen({ ready, userPos, currentStop, onShowArrivals
     const problem = await addAlert({ kind: "arrive", stop, meters: ARRIVE_METERS });
     Alert.alert(problem ? "Chưa bật được" : "Đã bật", problem || `Sẽ báo khi còn ~${ARRIVE_METERS} m tới ${stop.name}.`);
   };
+
+  if (mapOption && result) {
+    return <PlanMap option={mapOption} start={result.start} end={result.end} onClose={closeMap} />;
+  }
 
   return (
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
@@ -288,6 +297,10 @@ export default function PlanScreen({ ready, userPos, currentStop, onShowArrivals
               </View>
             )
           )}
+          <Pressable style={[styles.mapButton, styles.inline]} onPress={() => setMapOption(option)}>
+            <Icon name="map" size={16} color="#1d4ed8" />
+            <Text style={styles.swapText}>Xem lộ trình trên bản đồ</Text>
+          </Pressable>
         </View>
       ))}
       {result?.options?.length ? (
@@ -361,6 +374,7 @@ const styles = StyleSheet.create({
   legTitle: { fontSize: 14, fontWeight: "800", color: colors.ink },
   legLine: { fontSize: 13, color: colors.ink },
   legButtons: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
+  mapButton: { justifyContent: "center", marginTop: 4, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: "#bfdbfe", backgroundColor: "#eff6ff" },
   small: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper },
   smallText: { fontSize: 12, fontWeight: "700", color: colors.ink },
   muted: { fontSize: 12, color: colors.muted },
