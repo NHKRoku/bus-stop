@@ -2,7 +2,7 @@
   "expo": {
     "name": "Hanoi Bus Race",
     "slug": "bus-ha-noi",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "vn.busstop.hanoi",
-      "versionCode": 22,
+      "versionCode": 23,
       "adaptiveIcon": {
         "backgroundColor": "#F0B429",
         "foregroundImage": "./assets/android-icon-foreground.png",
