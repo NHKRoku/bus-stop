@@ -327,20 +327,48 @@ const {
 
 // Tìm đường A → B (đi thẳng hoặc đổi tuyến một lần) và điểm dừng quanh một vị trí.
 const PLAN_ARRIVALS_TTL = 20 * 1000;
-const planArrivals = new Map(); // id trạm timbus → { at, rows: Promise }
+// Bản cũ hơn TTL nhưng chưa quá STALE: trả ngay bản cũ, lấy bản mới ở nền.
+const PLAN_ARRIVALS_STALE = 90 * 1000;
+const planArrivals = new Map(); // id trạm timbus → { at, ready, rows: Promise, job }
+const loadPlanArrivals = (stop) =>
+  mergedArrivals(stop.id, stop.lat, stop.lng, [], { depot: false }).then((data) => data.dt || []);
 // Xe sắp tới một trạm cho tìm đường: cùng nguồn với màn "Xe sắp tới" (timbus + VinBus của điểm gộp).
 function plannerArrivalsAt(stop) {
   const stationId = stop.id;
   const now = Date.now();
   const cached = planArrivals.get(stationId);
-  if (cached && now - cached.at < PLAN_ARRIVALS_TTL) return cached.rows;
+  if (cached && (!cached.ready || now - cached.at < PLAN_ARRIVALS_TTL)) return cached.rows;
+  if (cached && now - cached.at < PLAN_ARRIVALS_STALE) {
+    if (!cached.job) {
+      cached.job = loadPlanArrivals(stop)
+        .then(
+          (rows) => {
+            cached.rows = Promise.resolve(rows);
+            cached.at = Date.now();
+          },
+          () => {} // lỗi thì giữ bản cũ, lần sau thử lại
+        )
+        .finally(() => {
+          cached.job = null;
+        });
+    }
+    return cached.rows;
+  }
   if (planArrivals.size > 2000) planArrivals.clear();
-  const rows = mergedArrivals(stationId, stop.lat, stop.lng, [], { depot: false }).then((data) => data.dt || []).catch(() => {
-    planArrivals.delete(stationId);
-    return [];
-  });
-  planArrivals.set(stationId, { at: now, rows });
-  return rows;
+  const entry = { at: now, ready: false, rows: null, job: null };
+  entry.rows = loadPlanArrivals(stop).then(
+    (rows) => {
+      entry.ready = true;
+      entry.at = Date.now();
+      return rows;
+    },
+    () => {
+      if (planArrivals.get(stationId) === entry) planArrivals.delete(stationId);
+      return [];
+    }
+  );
+  planArrivals.set(stationId, entry);
+  return entry.rows;
 }
 
 const planner = require("./lib/planner.js")({
