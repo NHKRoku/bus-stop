@@ -93,7 +93,11 @@ export default function PlanMap({ option, start, end, onClose }) {
       features: parts
         .filter((part) => part.kind !== "walk")
         .flatMap((part) =>
-          part.coords.slice(1, -1).map((coord) => ({
+          // Có đường thật thì `path` là hình đường, trạm nằm ở `stopPoints`.
+          (part.leg.road
+            ? (Array.isArray(part.leg.stopPoints) ? part.leg.stopPoints.map(([lat, lng]) => [lng, lat]) : [])
+            : part.coords
+          ).slice(1, -1).map((coord) => ({
             type: "Feature",
             properties: { color: part.kind === "metro" ? METRO_COLOR : BUS_COLOR },
             geometry: { type: "Point", coordinates: coord },

@@ -850,6 +850,85 @@ async function vinbusRouteInfo(code) {
 }
 
 
+// ---- Đường đi thật cho chặng xe của tìm đường ----
+// Planner chỉ biết thứ tự trạm (timbus), nên `path` là các trạm nối thẳng. Ở đây thay bằng đoạn
+// hình tuyến VinBus (theo đường phố) nằm giữa trạm lên và trạm xuống. Chiều tuyến VinBus có thể
+// đánh số khác timbus, nên thử cả hai chiều và lấy đoạn khớp nhất. Không khớp thì giữ `path` cũ.
+const ROAD_NEAR_M = 200; // trạm phải cách hình tuyến không quá bấy nhiêu
+const ROAD_WAIT_MS = 2500;
+
+function sliceRoad(points, from, to, meters) {
+  if (!Array.isArray(points) || points.length < 2) return null;
+  const toFrom = points.map(([lat, lng]) => metersBetween(lat, lng, from.lat, from.lng));
+  const toTo = points.map(([lat, lng]) => metersBetween(lat, lng, to.lat, to.lng));
+  const along = [0];
+  for (let k = 1; k < points.length; k += 1) {
+    along.push(along[k - 1] + metersBetween(points[k - 1][0], points[k - 1][1], points[k][0], points[k][1]));
+  }
+  // Tuyến vòng có thể đi qua gần một trạm hai lần: xét mọi điểm gần trạm lên là cực tiểu cục bộ.
+  const starts = [];
+  for (let i = 0; i < points.length; i += 1) {
+    if (toFrom[i] > ROAD_NEAR_M) continue;
+    if ((i > 0 && toFrom[i - 1] < toFrom[i]) || (i < points.length - 1 && toFrom[i + 1] < toFrom[i])) continue;
+    starts.push(i);
+  }
+  let best = null;
+  for (const i of starts) {
+    for (let j = i + 1; j < points.length; j += 1) {
+      if (toTo[j] > ROAD_NEAR_M) continue;
+      const length = along[j] - along[i];
+      const score = toFrom[i] + toTo[j] + 0.3 * Math.abs(length - (meters || length));
+      if (!best || score < best.score) best = { i, j, score, length };
+    }
+  }
+  if (!best) return null;
+  // Đoạn dài/ngắn quá so với quãng theo trạm: có lẽ khớp nhầm.
+  if (meters && (best.length > meters * 1.8 + 500 || best.length < meters * 0.5 - 300)) return null;
+  const round = (value) => Math.round(value * 1e5) / 1e5;
+  return [
+    [round(from.lat), round(from.lng)],
+    ...points.slice(best.i, best.j + 1),
+    [round(to.lat), round(to.lng)],
+  ];
+}
+
+async function roadPath(leg) {
+  const match = await findVinbusRoute(String(leg.route));
+  if (!match) return null;
+  const shape = await live.routeShape(match.routeId);
+  let best = null;
+  for (const side of shape.directions || []) {
+    const path = sliceRoad(side.points, leg.from, leg.to, leg.meters);
+    if (!path) continue;
+    const ends = metersBetween(path[1][0], path[1][1], leg.from.lat, leg.from.lng) +
+      metersBetween(path[path.length - 2][0], path[path.length - 2][1], leg.to.lat, leg.to.lng);
+    if (!best || ends < best.ends) best = { path, ends };
+  }
+  return best ? best.path : null;
+}
+
+async function roadPaths(result) {
+  const legs = (result?.options || [])
+    .flatMap((option) => option.legs || [])
+    .filter((leg) => leg.type === "bus" && leg.mode !== "metro" && leg.from && leg.to);
+  if (!legs.length) return result;
+  let timer;
+  const work = pooled(legs, 4, (leg) =>
+    roadPath(leg)
+      .then((path) => {
+        if (path) {
+          leg.stopPoints = leg.path; // tọa độ các trạm dọc chặng (app vẽ chấm trạm)
+          leg.path = path;
+          leg.road = true;
+        }
+      })
+      .catch(() => {})
+  );
+  await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ROAD_WAIT_MS); })]);
+  clearTimeout(timer);
+  return result;
+}
+
 function sendJson(res, status, payload, cache = "no-store") {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -1220,7 +1299,7 @@ async function handleApi(req, res, reqUrl) {
         sendJson(res, 400, { error: "Điểm đi hoặc điểm đến không hợp lệ." });
         return;
       }
-      sendJson(res, 200, await planner.plan(from, to));
+      sendJson(res, 200, await roadPaths(await planner.plan(from, to)));
       return;
     }
 
