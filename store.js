@@ -100,9 +100,12 @@ async function stored(kind, key, load, opts = {}) {
   }
   if (Date.now() - entry.at < maxAge) return entry.value;
   if (Date.now() - entry.failedAt < RETRY_MS) return entry.value;
+  const started = !entry.job; // lượt làm mới mới bắt đầu (không phải ghép vào lượt đang chạy)
   const job = refresh(entry, kind, key, load, encode);
+  // Ghi lỗi một lần cho mỗi lượt làm mới, không phải một lần cho mỗi người đang chờ cùng lượt.
+  if (started) job.catch((error) => console.log(`Làm mới ${kind}/${key} lỗi, dùng bản cũ: ${error.message}`));
   if (wait) return job.catch(() => entry.value);
-  job.catch((error) => console.log(`Làm mới ${kind}/${key} lỗi, dùng bản cũ: ${error.message}`));
+  job.catch(() => {});
   return entry.value;
 }
 

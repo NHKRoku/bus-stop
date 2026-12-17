@@ -617,12 +617,38 @@ async function stopPlaces(stationId, lat, lng) {
 
 
 
+// Danh mục và lộ trình tuyến cùng hết hạn mỗi giờ nên từng dồn vài chục lượt hỏi timbus một lúc
+// (timbus đáp lại bằng trang lỗi thay vì JSON). Giới hạn số lượt hỏi đồng thời, phần còn lại xếp hàng.
+const TIMBUS_SEARCH_MAX = 4;
+let timbusSearchActive = 0;
+const timbusSearchQueue = [];
+function timbusSearchSlot() {
+  if (timbusSearchActive < TIMBUS_SEARCH_MAX) {
+    timbusSearchActive += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => timbusSearchQueue.push(resolve));
+}
+function timbusSearchDone() {
+  const next = timbusSearchQueue.shift();
+  if (next) next(); // giữ nguyên chỗ cho lượt kế tiếp
+  else timbusSearchActive -= 1;
+}
+
 async function timbusSearchJson(body) {
-  const upstream = await timbusPost("/Engine/Business/Search/action.ashx", body);
+  await timbusSearchSlot();
+  let upstream;
+  try {
+    upstream = await timbusPost("/Engine/Business/Search/action.ashx", body);
+  } finally {
+    timbusSearchDone();
+  }
   try {
     return JSON.parse(upstream.text);
   } catch {
-    throw new Error("Không đọc được dữ liệu tuyến timbus.vn.");
+    // Ghi mã HTTP và đoạn đầu để biết timbus đang chặn, lỗi máy chủ hay trả trang khác.
+    const head = String(upstream.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    throw new Error(`Không đọc được dữ liệu tuyến timbus.vn (HTTP ${upstream.status}: ${head || "rỗng"}).`);
   }
 }
 
