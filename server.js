@@ -915,6 +915,42 @@ async function fetchStopSearch(key) {
   return data;
 }
 
+// Kết quả tìm điểm của timbus theo từ khóa: tên điểm ít đổi nên giữ 10 phút, gộp các lượt hỏi
+// trùng đang chờ. Chờ tối đa SEARCH_WAIT_MS; quá giờ hoặc lỗi thì trả null để tìm trong danh mục
+// (lượt hỏi vẫn chạy tiếp ở nền, xong thì vào bộ đệm cho lần tìm sau).
+const SEARCH_TTL = 10 * 60 * 1000;
+const SEARCH_WAIT_MS = 3000;
+const stopSearchCache = new Map(); // từ khóa → { at, data, job }
+function cachedStopSearch(key) {
+  const now = Date.now();
+  let entry = stopSearchCache.get(key);
+  if (entry && entry.data && now - entry.at < SEARCH_TTL) return Promise.resolve(entry.data);
+  if (!entry) {
+    if (stopSearchCache.size > 1000) stopSearchCache.clear();
+    entry = { at: 0, data: null, job: null };
+    stopSearchCache.set(key, entry);
+  }
+  if (!entry.job) {
+    entry.job = fetchStopSearch(key)
+      .then(
+        (data) => {
+          entry.data = data;
+          entry.at = Date.now();
+          return data;
+        },
+        () => entry.data // lỗi: dùng bản cũ nếu có
+      )
+      .finally(() => {
+        entry.job = null;
+      });
+  }
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(entry.data), SEARCH_WAIT_MS);
+  });
+  return Promise.race([entry.job, late]).finally(() => clearTimeout(timer));
+}
+
 function stopRows(data) {
   return Array.isArray(data?.dt?.Data) ? data.dt.Data : [];
 }
@@ -942,7 +978,8 @@ function searchCatalog(query, limit = 30) {
 }
 
 async function searchStops(query) {
-  let data = await fetchStopSearch(query);
+  // timbus không trả lời kịp (null) thì vẫn tìm tiếp trong danh mục, không báo lỗi 502.
+  let data = (await cachedStopSearch(query)) || { success: true, dt: { Total: 0, Data: [] } };
   let rows = stopRows(data);
   const folded = fold(query);
   if (!rows.length) {
@@ -951,7 +988,7 @@ async function searchStops(query) {
       .filter((word) => word.length >= 3 && !SEARCH_NOISE.has(word));
     const relaxed = words.join(" ");
     if (relaxed && relaxed !== folded.trim()) {
-      data = await fetchStopSearch(relaxed);
+      data = (await cachedStopSearch(relaxed)) || data;
       rows = stopRows(data);
     }
   }
