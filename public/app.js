@@ -49,6 +49,12 @@ const REFRESH_MS = 20000;
 const FAVORITES_KEY = "bus-favorites";
 const FAV_ROUTES_KEY = "bus-fav-routes";
 const MAP_INTERVAL_KEY = "bus-map-interval";
+const MAP_THEME_KEY = "bus-map-theme";
+const mapThemeToggle = document.querySelector("#map-theme-toggle");
+let mapTheme = "dark";
+try {
+  mapTheme = localStorage.getItem(MAP_THEME_KEY) === "light" ? "light" : "dark";
+} catch {}
 const MAP_INTERVALS = [1000, 3000, 5000, 10000, 15000];
 
 const state = {
@@ -65,6 +71,7 @@ const state = {
   favRoutes: loadFavRoutes(),
   view: "arrivals",
   map: null,
+  baseMapLayer: null,
   mapMarkers: null,
   busMarkers: new Map(),
   stopMarker: null,
@@ -975,19 +982,48 @@ function setMapStatus(message, isError) {
   mapStatus.classList.toggle("error", Boolean(isError));
 }
 
-// Nền Esri xám nhạt (miễn phí, không cần key): đường phố không màu nên đường tuyến
-// (xanh/cam) và đoạn tắc (đỏ/cam) nổi rõ. Lớp nhãn tên đường/phường chồng lên trên.
+// Basemap vector CARTO chạy qua bridge MapLibre-GL-Leaflet.
+// Giữ Leaflet làm map engine cho các lớp tuyến, xe, điểm dừng và popup hiện có.
+function getBaseMapStyleUrl(theme = mapTheme) {
+  const styleName = theme === "light" ? "voyager-gl-style" : "dark-matter-gl-style";
+  const key = window.CARTO_API_KEY || "";
+  return `https://basemaps.cartocdn.com/gl/${styleName}/style.json?key=${encodeURIComponent(key)}`;
+}
+
 function addBaseTiles(map) {
-  const esri = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas";
-  L.tileLayer(`${esri}/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`, {
-    attribution: "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, OpenStreetMap contributors",
-    maxZoom: 19,
-    maxNativeZoom: 16,
+  return L.maplibreGL({
+    style: getBaseMapStyleUrl(),
+    attribution: "© OpenStreetMap contributors © CARTO",
   }).addTo(map);
-  L.tileLayer(`${esri}/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, {
-    maxZoom: 19,
-    maxNativeZoom: 16,
-  }).addTo(map);
+}
+
+function setMapTheme(theme) {
+  mapTheme = theme === "light" ? "light" : "dark";
+  try {
+    localStorage.setItem(MAP_THEME_KEY, mapTheme);
+  } catch {}
+  [state.baseMapLayer, planMapState.baseMapLayer].forEach((layer) => {
+    const maplibreMap = layer && layer.getMaplibreMap && layer.getMaplibreMap();
+    if (maplibreMap) maplibreMap.setStyle(getBaseMapStyleUrl());
+  });
+  if (mapThemeToggle) {
+    const nextLabel = mapTheme === "dark" ? "Sáng" : "Tối";
+    const nextAction = mapTheme === "dark" ? "sáng" : "tối";
+    mapThemeToggle.textContent = nextLabel;
+    mapThemeToggle.setAttribute("aria-label", `Chuyển sang nền ${nextAction}`);
+    mapThemeToggle.title = `Chuyển sang nền ${nextAction}`;
+  }
+}
+
+if (mapThemeToggle) {
+  mapThemeToggle.addEventListener("click", () => {
+    setMapTheme(mapTheme === "dark" ? "light" : "dark");
+  });
+  const nextLabel = mapTheme === "dark" ? "Sáng" : "Tối";
+  const nextAction = mapTheme === "dark" ? "sáng" : "tối";
+  mapThemeToggle.textContent = nextLabel;
+  mapThemeToggle.setAttribute("aria-label", `Chuyển sang nền ${nextAction}`);
+  mapThemeToggle.title = `Chuyển sang nền ${nextAction}`;
 }
 
 function ensureMap() {
@@ -998,7 +1034,7 @@ function ensureMap() {
   // Vẽ điểm dừng, đường tuyến, đoạn tắc lên một canvas thay vì hàng trăm phần tử SVG:
   // kéo/zoom bản đồ mượt hơn nhiều trên Chrome.
   state.map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([21.0278, 105.8342], 12);
-  addBaseTiles(state.map);
+  state.baseMapLayer = addBaseTiles(state.map);
   state.routeLayer = L.layerGroup().addTo(state.map);
   state.trafficLayer = L.layerGroup().addTo(state.map);
   state.stopsLayer = L.layerGroup().addTo(state.map);
@@ -2879,6 +2915,7 @@ const planMapView = document.querySelector("#plan-map-view");
 const planMapSteps = document.querySelector("#plan-map-steps");
 const planMapState = {
   map: null,
+  baseMapLayer: null,
   layer: null,
   busLayer: null,
   parts: [],
@@ -3209,7 +3246,7 @@ function openPlanMap(option, start, end, at) {
   planMapView.hidden = false;
   if (!planMapState.map) {
     planMapState.map = L.map("plan-map", { zoomControl: true }).setView([21.0278, 105.8342], 12);
-    addBaseTiles(planMapState.map);
+    planMapState.baseMapLayer = addBaseTiles(planMapState.map);
     planMapState.layer = L.layerGroup().addTo(planMapState.map);
     planMapState.busLayer = L.layerGroup().addTo(planMapState.map);
   }
