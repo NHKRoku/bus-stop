@@ -7,6 +7,7 @@ const zlib = require("zlib");
 const { execFileSync } = require("child_process");
 const { handleAuth } = require("./auth.js");
 const { stored } = require("./store.js");
+const visits = require("./lib/visits.js");
 
 const PORT = Number(process.env.PORT) || 8787;
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -1131,6 +1132,17 @@ async function searchStops(query) {
 
 async function handleApi(req, res, reqUrl) {
   try {
+    // ---- Thống kê lượt truy cập theo ngày (đặt STATS_KEY thì phải gửi ?key=...) ----
+    if (reqUrl.pathname === "/api/stats/visits") {
+      const key = process.env.STATS_KEY;
+      if (key && reqUrl.searchParams.get("key") !== key) {
+        sendJson(res, 403, { error: "Sai khóa xem thống kê." });
+        return;
+      }
+      const days = await visits.report(reqUrl.searchParams.get("days"));
+      sendJson(res, 200, { timezone: "Asia/Ho_Chi_Minh", days });
+      return;
+    }
     // ---- Dữ liệu cố định: trình duyệt giữ trong ngày ----
     if (reqUrl.pathname === "/api/static/version" || reqUrl.pathname === "/api/static/stops") {
       if (!catalogLast) await catalogNow();
@@ -1508,6 +1520,7 @@ const server = http.createServer((req, res) => {
       sendJson(res, 405, { error: "Chỉ hỗ trợ GET." });
       return;
     }
+    if (reqUrl.pathname !== "/api/stats/visits") visits.track(req, "api");
     handleApi(req, res, reqUrl);
     return;
   }
@@ -1518,11 +1531,15 @@ const server = http.createServer((req, res) => {
   }
   // Link ngắn tải app: /app → file APK bản mới nhất (chưa có thì tới trang Releases).
   if (reqUrl.pathname === "/app" || reqUrl.pathname === "/app/") {
+    if (req.method === "GET") visits.track(req, "download");
     latestApp().then((app) => {
       res.writeHead(302, { Location: app?.url || `https://github.com/${APP_REPO}/releases`, "Cache-Control": "no-store" });
       res.end();
     });
     return;
+  }
+  if (req.method === "GET" && (reqUrl.pathname === "/" || reqUrl.pathname === "/index.html" || LINK_PATHS.test(reqUrl.pathname))) {
+    visits.track(req, "page");
   }
   serveStatic(res, reqUrl);
 });
@@ -1566,6 +1583,7 @@ if (require.main === module) {
     setTimeout(syncStatic, 15 * 1000);
     setInterval(syncStatic, 10 * 60 * 1000).unref();
     startKeepAlive();
+    visits.start();
     console.log(`Bus stop checker: http://127.0.0.1:${PORT}`);
     console.log(proxy ? `Proxy: ${proxy.href}` : "Proxy: direct");
   });
