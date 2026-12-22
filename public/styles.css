@@ -1392,6 +1392,24 @@ button {
   margin-top: 12px;
 }
 
+.map-theme-toggle {
+  flex: none;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.map-theme-toggle:hover {
+  border-color: var(--ink);
+}
+
 .map-fleet {
   border: 1px solid var(--line);
   background: #fff;
