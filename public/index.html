@@ -15,6 +15,7 @@
     <meta name="application-name" content="Hanoi Bus Race" />
     <meta name="apple-mobile-web-app-title" content="Hanoi Bus Race" />
     <link rel="stylesheet" href="/vendor/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -111,6 +112,7 @@
               <option value="15000">15 giây</option>
             </select>
           </label>
+          <button id="map-theme-toggle" class="map-theme-toggle" type="button" aria-label="Chuyển sang nền sáng" title="Chuyển sang nền sáng">Sáng</button>
           <button id="map-share" class="map-share" type="button" aria-label="Chia sẻ link bản đồ này" title="Chia sẻ link bản đồ này"><svg class="icon" aria-hidden="true"><use href="#i-share" /></svg></button>
         </div>
         <div id="map-fleets" class="map-fleets"></div>
@@ -206,6 +208,9 @@
       </section>
     </main>
     <script src="/vendor/leaflet.js"></script>
+    <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+    <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.20/leaflet-maplibre-gl.js"></script>
+    <script src="/config.js"></script>
     <script src="/places.js"></script>
     <script src="/app.js"></script>
   </body>
